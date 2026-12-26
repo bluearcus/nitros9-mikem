@@ -18,6 +18,84 @@ make -C recipes/immunity/sdc
 
 Boot from Disk BASIC with `DOS`.
 
+## Dragon 64
+
+See [dragon/README.md](dragon/README.md) for a summary of the Dragon 64
+floppy, bitbanger and Becker DriveWire image variants.
+
+`dragon/` builds the Level 2 Dragon 64 + i-MMU-nity image, booting from a
+DragonDOS floppy. `TRACKS=40` is the default; `TRACKS=80` builds an 80-track
+double-sided disk, formatted with two-sector clusters so the 180-byte
+allocation bitmap fits in LSN 1 and leaves the DragonDOS boot area intact.
+
+`DRIVEWIRE` is `becker` by default for this recipe:
+
+```sh
+make -C recipes/immunity/dragon TRACKS=80
+```
+
+That adds the Becker-port DriveWire interface: `rbdw.dr` and the
+`dwio_becker.sb` subroutine module (built for the DragonDOS cartridge's
+`$FF49` Becker port, overridable with `BECKBASE`), the `/X0` and `/X1`
+DriveWire RBF descriptors (`x0.dd`, `x1.dd`; the local floppy stays `/DD`),
+the `scdwv.dr` virtual serial driver with `/N` and `/N1` descriptors, and
+the `dw`, `inetd`, `telnet` and `httpd` commands.
+
+`DRIVEWIRE=bitbanger` substitutes the stock `dwio.sb` PIA1 bitbanger module
+for `dwio_becker.sb`; everything else in the DriveWire stack is unchanged.
+On a Dragon this uses the parallel-port pins with an external inverting
+adaptor, as on a CoCo. Use `DRIVEWIRE=0` to build a floppy-only image.
+
+```sh
+# Becker-port DriveWire (same transport as the default DRIVEWIRE=becker)
+make -C recipes/immunity/dragon TRACKS=80 \
+  RECIPE=immunity_dragon_bp
+
+# PIA1 parallel-port bitbanger DriveWire
+make -C recipes/immunity/dragon TRACKS=80 DRIVEWIRE=bitbanger \
+  RECIPE=immunity_dragon_bb
+
+# Standard floppy-only image (no DriveWire)
+make -C recipes/immunity/dragon TRACKS=80 DRIVEWIRE=0 \
+  RECIPE=immunity_dragon_std
+```
+
+In XRoar the DragonDOS cartridge's Becker port is enabled with `-cart-becker`
+(and `-becker-ip`/`-becker-port`, defaulting to `127.0.0.1:65504`).
+
+`ddx0/` builds the live DriveWire system-disk variant,
+`l2_immunity_ddx0.dsk`: the root `/DD` descriptor is a renamed DriveWire
+descriptor on disk 0 (`dwdesc.asm -DDD=1 -DDNum=0`), while the local
+DragonDOS floppy stays available as `/D0`. The floppy still supplies the
+kernel track and OS9Boot at boot; SysGo and the rest of the root filesystem
+then come from DriveWire disk 0. Start MiniDW with the same image served as
+disk 0, and boot XRoar with `-cart-becker`.
+
+```sh
+make -C recipes/immunity/ddx0
+python3 ../MiniDW/dw-mini-server.py --disk 0=l2_immunity_ddx0.dsk -v
+```
+
+Add `DRIVEWIRE=bitbanger RECIPE=immunity_ddx0_bb` to build the bitbanger
+variant `l2_immunity_ddx0_bb.dsk`.
+
+`dwOs9b/` uses `boot_dw_becker` or `boot_dw` as the kernel-track boot
+module instead of `boot_d64`, so OS9Boot itself is fetched over DriveWire.
+The floppy supplies only the DragonDOS stage-0 loader and kernel track.
+
+```sh
+# Becker-port variant (default recipe output)
+make -C recipes/immunity/dwOs9b
+
+# Bitbanger variant
+make -C recipes/immunity/dwOs9b DRIVEWIRE=bitbanger \
+  RECIPE=immunity_dwOs9b_bb
+```
+
+Start MiniDW with the image served as disk 0 before typing `BOOT` in XRoar;
+the image files are `l2_immunity_dwOs9b_bp.dsk` and
+`l2_immunity_dwOs9b_bb.dsk`.
+
 ## Options
 
 Put options on the make command line or in a `recipe.mak`:

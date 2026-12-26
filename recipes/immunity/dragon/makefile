@@ -4,5 +4,8 @@
 MEDIA = dragon
 RECIPE = immunity_dragon
 PwrLnFrq ?= 50
+# Include the Becker-port DriveWire interface by default; DRIVEWIRE=0 omits
+# it, DRIVEWIRE=bitbanger selects the PIA1 parallel-port bitbanger instead.
+DRIVEWIRE ?= becker
 STARTUP = $(CURDIR)/startup
 include ../immunity.mak

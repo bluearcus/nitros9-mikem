@@ -28,6 +28,29 @@ NOS9_LIB = libnos96809l2.a
 COCO3_LIB = libcoco3.a
 
 MEDIA ?= floppy
+# DRIVEWIRE selects DriveWire for the dragon image: 0 (none), becker
+# (Becker port, the dragon recipe default), or bitbanger (the PIA1
+# parallel-port bitbanger pins, dwio.sb; needs an external inverting
+# adaptor on a Dragon, as on a CoCo).  BECKBASE is $FF49 on the DragonDOS
+# cartridge (XRoar), $FF41 on a CoCo.
+DRIVEWIRE ?= 0
+BECKBASE ?= 0xFF49
+DRIVEWIRE_MODE := $(if $(filter 1 becker,$(DRIVEWIRE)),becker,$(if $(filter bitbanger,$(DRIVEWIRE)),bitbanger,))
+ifneq ($(DRIVEWIRE_MODE),)
+DRIVEWIRE_ENABLE := 1
+DRIVEWIRE_DWIO := $(if $(filter becker,$(DRIVEWIRE_MODE)),dwio_becker.sb,dwio.sb)
+else ifneq ($(DRIVEWIRE),0)
+$(error Unsupported DRIVEWIRE "$(DRIVEWIRE)"; use 0, becker or bitbanger)
+endif
+# DRIVEWIRE_DD=1 puts the root /DD descriptor on DriveWire disk 0
+# (module DD built from dwdesc.asm -DDD=1 -DDNum=0) instead of the local
+# DragonDOS floppy; the local floppy remains /D0.  Requires DRIVEWIRE.
+DRIVEWIRE_DD ?= 0
+ifeq ($(DRIVEWIRE_DD),1)
+ifeq ($(DRIVEWIRE_ENABLE),)
+$(error DRIVEWIRE_DD=1 requires DRIVEWIRE=becker or bitbanger)
+endif
+endif
 # VDG_T1=1 for a 6847T1 VDG (true lower case, e.g. some CoCo 2B models);
 # the default 0 suits the plain MC6847 in most CoCo 1/2s. Software can't
 # tell them apart.
@@ -157,8 +180,22 @@ else ifeq ($(MEDIA),dragon)
 AFLAGS += -Dd64=1
 vpath %.asm $(LEVEL1)/d64/modules
 BOOTER ?= boot_d64
+ifeq ($(DRIVEWIRE_DD),1)
+RBF ?= rbf.mn ddisk.dr d0_dg$(TRACKS).dd d1_dg$(TRACKS).dd \
+	d2_dg$(TRACKS).dd
+else
 RBF ?= rbf.mn ddisk.dr ddd0_dg$(TRACKS).dd d0_dg$(TRACKS).dd \
 	d1_dg$(TRACKS).dd d2_dg$(TRACKS).dd
+endif
+ifeq ($(DRIVEWIRE_ENABLE),1)
+ifeq ($(DRIVEWIRE_DD),1)
+# DriveWire disk 0 is the root /DD; /X1 is drive 1; the floppy is /D0.
+RBF += rbdw.dr $(DRIVEWIRE_DWIO) dd_dw.dd x1.dd
+else
+# DriveWire RBF disks /X0 and /X1; the local floppy remains /DD.
+RBF += rbdw.dr $(DRIVEWIRE_DWIO) x0.dd x1.dd
+endif
+endif
 ifeq ($(TRACKS),40)
 OS9FORMAT_CMD ?= $(OS9FORMAT_DS40) -dr
 else ifeq ($(TRACKS),80)
@@ -188,6 +225,10 @@ KERNELFILE = kerneltrack
 
 VDGWINS = $(foreach n,$(wordlist 1,$(VDG_WINDOWS),1 2 3 4 5 6 7),v$(n).dw)
 SCF ?= scf.mn vtio.dr snddrv_cc3.sb joydrv_joy.sb $(VDGCO) term_vdg.dt $(VDGWINS) $(SSFMDEV)
+ifeq ($(DRIVEWIRE_ENABLE),1)
+# Virtual serial channels: /N wildcard plus one channel for the dw command.
+SCF += scdwv.dr n_scdwv.dd n1_scdwv.dd
+endif
 PIPE ?= pipeman.mn piper.dr pipe.dd
 CLOCK ?= clock_$(PwrLnFrq)hz clock2_soft
 
@@ -232,6 +273,9 @@ SHELLMODS = shellplus date deiniz echo iniz link load save unlink
 UTILPAK1 = attr build copy del deldir dir display list makdir mdir merge mfree procs rename tmode
 
 CMDS_BASE ?= $(STDCMDS) shell utilpak1 mmap pmap reboot
+ifeq ($(DRIVEWIRE_ENABLE),1)
+CMDS_EXTRA += dw inetd telnet httpd
+endif
 CMDS += $(CMDS_BASE) $(CMDS_EXTRA)
 
 # The libraries come first: modules link against them, and under make -j
@@ -332,6 +376,34 @@ $(MODDIR)/boot_1773_6ms: boot_1773.asm | $(MODDIR)
 
 $(MODDIR)/boot_sdc: boot_sdc.asm | $(MODDIR)
 	$(AS) $(AFLAGS) $< $(ASOUT)$@ $(SDFLAGS)
+
+# DriveWire low-level module: the generic dwio.sb is the PIA1 bitbanger;
+# dwio_becker.sb substitutes the Becker-port read/write/init paths.
+$(MODDIR)/dwio_becker.sb: dwio.asm | $(MODDIR)
+	$(AS) $(AFLAGS) $< $(ASOUT)$@ -DBECKER=1 -DBECKBASE=$(BECKBASE)
+
+# DriveWire kernel-track boot modules: the generic boot_dw is the PIA1
+# bitbanger; boot_dw_becker uses the Becker port at BECKBASE.
+$(MODDIR)/boot_dw: boot_dw.asm | $(MODDIR)
+	$(AS) $(AFLAGS) $< $(ASOUT)$@
+
+$(MODDIR)/boot_dw_becker: boot_dw.asm | $(MODDIR)
+	$(AS) $(AFLAGS) $< $(ASOUT)$@ -DBECKER=1 -DBECKBASE=$(BECKBASE)
+
+$(MODDIR)/dd_dw.dd: dwdesc.asm | $(MODDIR)
+	$(AS) $(AFLAGS) $< $(ASOUT)$@ -DDD=1 -DDNum=0
+
+$(MODDIR)/x0.dd: dwdesc.asm | $(MODDIR)
+	$(AS) $(AFLAGS) $< $(ASOUT)$@ -DDNum=0
+
+$(MODDIR)/x1.dd: dwdesc.asm | $(MODDIR)
+	$(AS) $(AFLAGS) $< $(ASOUT)$@ -DDNum=1
+
+$(MODDIR)/n_scdwv.dd: scdwvdesc.asm | $(MODDIR)
+	$(AS) $(AFLAGS) $< $(ASOUT)$@ -DAddr=255
+
+$(MODDIR)/n1_scdwv.dd: scdwvdesc.asm | $(MODDIR)
+	$(AS) $(AFLAGS) $< $(ASOUT)$@ -DAddr=1
 
 # Dragon 64 (MEDIA=dragon)
 $(MODDIR)/boot_d64: boot_d64.asm | $(MODDIR)
